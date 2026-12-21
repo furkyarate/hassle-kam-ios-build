@@ -1,0 +1,84 @@
+name: Build Hassle Kam iOS (.ipa)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+jobs:
+  build-ipa:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Prepare source directory
+        run: |
+          rm -rf worksrc
+          mkdir -p worksrc
+          if [ -f "Hassle-Kam-iOS-source.zip" ]; then
+            echo "Extracting Hassle-Kam-iOS-source.zip..."
+            unzip -q "Hassle-Kam-iOS-source.zip" -d worksrc
+          else
+            echo "Copying repository source files..."
+            cp -R project.yml HassleKam worksrc/
+          fi
+          test -f worksrc/project.yml
+          test -d worksrc/HassleKam/Sources
+          ls -la worksrc
+
+      - name: Select Xcode
+        run: |
+          xcodebuild -version
+          ls -d /Applications/Xcode*.app || true
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Generate Xcode project
+        working-directory: worksrc
+        run: xcodegen generate
+
+      - name: Build Release (unsigned arm64, iOS 15.0+ / iOS 16.7.16 compatible)
+        working-directory: worksrc
+        run: |
+          xcodebuild \
+            -project HassleKam.xcodeproj \
+            -scheme HassleKam \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            IPHONEOS_DEPLOYMENT_TARGET=15.0 \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package unsigned IPA for 3uTools
+        run: |
+          APP_PATH="worksrc/build/Build/Products/Release-iphoneos/HassleKam.app"
+          test -d "$APP_PATH"
+          rm -rf dist Hassle-Kam-iOS-6.0.ipa
+          mkdir -p dist/Payload
+          cp -R "$APP_PATH" dist/Payload/
+          rm -rf dist/Payload/HassleKam.app/_CodeSignature
+          echo "=== MinimumOSVersion ==="
+          /usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" dist/Payload/HassleKam.app/Info.plist || true
+          echo "=== Binary file info ==="
+          file dist/Payload/HassleKam.app/HassleKam || true
+          (cd dist && zip -qry ../Hassle-Kam-iOS-6.0.ipa Payload)
+          ls -lh Hassle-Kam-iOS-6.0.ipa
+          unzip -l Hassle-Kam-iOS-6.0.ipa | head -n 50
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hassle-Kam-iOS-6.0-ipa
+          path: Hassle-Kam-iOS-6.0.ipa
+          if-no-files-found: error
